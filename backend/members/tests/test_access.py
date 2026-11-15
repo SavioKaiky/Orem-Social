@@ -110,10 +110,13 @@ def test_summary_groups_by_state(api_client, make_user, make_beneficiary):
     assert data["groups"][1]["by_status"] == {"pending": 1, "active": 1}
 
 
-def test_bishop_summary_calculates_prebenda(api_client, make_user, make_beneficiary):
-    active = make_beneficiary(status=BeneficiaryStatus.ACTIVE)
-    inactive = make_beneficiary(status=BeneficiaryStatus.INACTIVE)
-    pending = make_beneficiary()
+@pytest.mark.parametrize("role", [Role.BISHOP, Role.WORKER])
+def test_summary_calculates_scoped_prebenda(api_client, make_user, make_beneficiary, role):
+    user = make_user(role)
+    worker = user.worker_profile if role == Role.WORKER else None
+    active = make_beneficiary(worker=worker, status=BeneficiaryStatus.ACTIVE)
+    inactive = make_beneficiary(worker=worker, status=BeneficiaryStatus.INACTIVE)
+    pending = make_beneficiary(worker=worker)
     make_beneficiary(status=BeneficiaryStatus.ACTIVE)
     for holder, is_active in [(active, True)] * 3 + [(active, False), (inactive, True), (pending, True)]:
         Dependent.objects.create(
@@ -124,13 +127,13 @@ def test_bishop_summary_calculates_prebenda(api_client, make_user, make_benefici
             is_active=is_active,
         )
 
-    api_client.force_authenticate(make_user(Role.BISHOP))
+    api_client.force_authenticate(user)
     response = api_client.get("/api/beneficiaries/summary/")
     assert response.status_code == 200
     assert response.data["prebenda"] == {
-        "active_holders": 2,
+        "active_holders": 1 if worker else 2,
         "active_dependents": 3,
-        "total_reais": 7,
+        "total_reais": 5 if worker else 7,
     }
 
 
@@ -141,7 +144,7 @@ def test_summary_is_scoped_for_worker(api_client, make_user, make_beneficiary):
     api_client.force_authenticate(worker)
     response = api_client.get("/api/beneficiaries/summary/")
     assert response.data["total"] == 1
-    assert "prebenda" not in response.data
+    assert response.data["prebenda"] == {"active_holders": 0, "active_dependents": 0, "total_reais": 0}
 
 
 def test_worker_retention_counts_each_confirmed_contributor_once(api_client, make_user, make_beneficiary):
