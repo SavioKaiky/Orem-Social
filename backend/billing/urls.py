@@ -3,6 +3,7 @@ from rest_framework.routers import SimpleRouter
 
 from .views import (
     BillingSummaryView,
+    TelemedicineAccessView,
     ChargeCreateView,
     DevSimulatePaymentView,
     NotificationViewSet,
@@ -19,6 +20,7 @@ router.register("billing/notifications", NotificationViewSet, basename="notifica
 urlpatterns = [
     path("billing/pricing/", PricingView.as_view(), name="pricing"),
     path("billing/payment-methods/", PaymentMethodsView.as_view(), name="payment-methods"),
+    path("billing/telemedicine/access/", TelemedicineAccessView.as_view(), name="telemedicine-access"),
     path("billing/me/", BillingSummaryView.as_view(), name="billing-me"),
     path("billing/charges/", ChargeCreateView.as_view(), name="charge-create"),
     path("billing/webhook/pix/", PixWebhookView.as_view(), name="pix-webhook"),

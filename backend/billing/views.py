@@ -185,3 +185,28 @@ class DevSimulatePaymentView(APIView):
         )
         payment.refresh_from_db()
         return Response(PaymentSerializer(payment).data)
+
+class TelemedicineAccessView(APIView):
+    """Entrega o ambiente simulado apenas a beneficiários elegíveis em desenvolvimento."""
+
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        subscription = get_subscription(request.user.beneficiary_profile)
+        if not subscription.telemedicine_eligible(timezone.now()):
+            return Response({"detail": "Regularize sua contribuição para acessar a telemedicina."}, status=403)
+        if not settings.DEBUG:
+            return Response({"detail": "Prestador de telemedicina ainda não configurado."}, status=503)
+        return Response({"mode": "simulated", "html": TELEMEDICINE_DEMO_HTML}, headers={"Cache-Control": "no-store"})
+
+
+TELEMEDICINE_DEMO_HTML = """<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Telemedicina simulada</title>
+<style>body{font:16px system-ui,sans-serif;background:#f5f7fa;color:#243447;padding:24px}main{background:white;padding:24px;border-radius:16px}h1{font-size:24px}strong{color:#875600}</style>
+</head><body><main><strong>Ambiente simulado</strong><h1>Atendimento médico online</h1>
+<p>Acesso autorizado pelo Orem.</p><p>Esta página demonstra a integração com o prestador. Nenhuma consulta será realizada e nenhum dado médico será solicitado.</p>
+<details><summary>Simular início do atendimento</summary><p>Fluxo de acesso concluído com sucesso. Aguarde a integração oficial.</p></details>
+</main></body></html>"""

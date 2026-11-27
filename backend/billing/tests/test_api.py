@@ -265,3 +265,33 @@ def test_monthly_revenue_without_payments(api_client, make_user):
     response = api_client.get("/api/billing/payments/monthly-revenue/")
     assert response.status_code == 200
     assert response.data["total"] == "0.00"
+
+TELEMEDICINE_ACCESS = "/api/billing/telemedicine/access/"
+
+
+def test_telemedicine_access_requires_payment(api_client, make_beneficiary, settings):
+    settings.DEBUG = True
+    api_client.force_authenticate(make_beneficiary().user)
+    assert api_client.post(TELEMEDICINE_ACCESS).status_code == 403
+
+
+@pytest.mark.parametrize("role", [Role.WORKER, Role.BISHOP, Role.ADMIN, Role.PROVIDER])
+def test_telemedicine_access_only_beneficiary(api_client, make_user, role):
+    api_client.force_authenticate(make_user(role))
+    assert api_client.post(TELEMEDICINE_ACCESS).status_code == 403
+
+
+@pytest.mark.parametrize("debug, expected", [(True, 200), (False, 503)])
+def test_telemedicine_access_after_payment(api_client, make_beneficiary, settings, debug, expected):
+    settings.DEBUG = debug
+    settings.PIX_WEBHOOK_SECRET = "segredo"
+    beneficiary = make_beneficiary()
+    payment = create_contribution_charge(beneficiary)
+    assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
+    api_client.force_authenticate(beneficiary.user)
+    response = api_client.post(TELEMEDICINE_ACCESS)
+    assert response.status_code == expected
+    if debug:
+        assert response.data["mode"] == "simulated"
+        assert "Ambiente simulado" in response.data["html"]
+        assert response["Cache-Control"] == "no-store"
