@@ -78,6 +78,7 @@ class BillingSummaryView(APIView):
                 "covered_until": subscription.covered_until,
                 "grace_deadline": subscription.grace_deadline,
                 "is_current": subscription.is_current(now),
+                "telemedicine_eligible": subscription.telemedicine_eligible(now),
                 "carence_met": subscription.carence_met(now),
                 "carence_days": CARENCE_DAYS,
                 "carence_months": CARENCE_MONTHS,

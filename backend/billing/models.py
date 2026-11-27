@@ -78,6 +78,10 @@ class Subscription(TimeStampedModel):
         now = now or timezone.now()
         return self.covered_until is not None and now <= self.grace_deadline
 
+    def telemedicine_eligible(self, now=None):
+        """Telemedicina sem carência, enquanto a contribuição estiver vigente."""
+        return self.is_current(now)
+
     def carence_met(self, now=None):
         now = now or timezone.now()
         if self.streak_started_at is None or not self.is_current(now):

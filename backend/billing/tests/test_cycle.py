@@ -34,6 +34,24 @@ def pay(beneficiary, at):
     return payment
 
 
+def test_telemedicine_without_carence(make_beneficiary):
+    beneficiary = make_beneficiary()
+    assert not get_subscription(beneficiary).telemedicine_eligible(T0)
+    create_contribution_charge(beneficiary, now=T0)
+    assert not get_subscription(beneficiary).telemedicine_eligible(T0)
+    pay(beneficiary, T0)
+    subscription = get_subscription(beneficiary)
+    assert subscription.telemedicine_eligible(T0)
+    assert not subscription.carence_met(T0)
+    assert subscription.telemedicine_eligible(T0 + days(35))
+    assert not subscription.telemedicine_eligible(T0 + days(35) + timedelta(seconds=1))
+    run_status_sync(now=T0 + days(36))
+    pay(beneficiary, T0 + days(37))
+    subscription = get_subscription(beneficiary)
+    assert subscription.telemedicine_eligible(T0 + days(37))
+    assert not subscription.carence_met(T0 + days(37))
+
+
 def test_first_payment_starts_cycle(make_beneficiary):
     beneficiary = make_beneficiary()
     pay(beneficiary, T0)

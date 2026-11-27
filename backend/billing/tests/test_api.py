@@ -65,6 +65,7 @@ def test_billing_summary_before_first_payment(api_client, make_beneficiary):
     data = api_client.get("/api/billing/me/").data
     assert data["status"] == BeneficiaryStatus.PENDING
     assert data["is_current"] is False
+    assert data["telemedicine_eligible"] is False
     assert data["can_renew"] is True
     assert data["next_amount"] == Decimal("32.42")
 
@@ -81,7 +82,10 @@ def test_webhook_confirms_payment_and_activates(api_client, make_beneficiary, se
     assert beneficiary.status == BeneficiaryStatus.ACTIVE
 
     api_client.force_authenticate(beneficiary.user)
-    assert api_client.get("/api/billing/me/").data["is_current"] is True
+    data = api_client.get("/api/billing/me/").data
+    assert data["is_current"] is True
+    assert data["telemedicine_eligible"] is True
+    assert data["carence_met"] is False
 
 
 def test_webhook_is_idempotent(api_client, make_beneficiary, settings):

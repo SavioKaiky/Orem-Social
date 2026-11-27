@@ -97,7 +97,7 @@ export default function HomeScreen() {
             ) : billing.data.status === 'inactive' ? (
               <>
                 <Text style={{ fontSize: font.title, fontWeight: '700', color: colors.danger }}>Inativo</Text>
-                <Body>Seu prazo venceu. Contribua para reativar. A contagem da carência recomeça.</Body>
+                <Body>Seu prazo venceu. Contribua para reativar. A carência geral recomeça, mas a telemedicina não exige carência.</Body>
               </>
             ) : (
               <>
@@ -105,6 +105,16 @@ export default function HomeScreen() {
                 <Body>Faça sua primeira contribuição para ativar seu cadastro. A telemedicina não exige carência.</Body>
               </>
             )}
+          </Card>
+
+          <Card>
+            <Text style={{ fontSize: font.small, color: colors.muted }}>Telemedicina</Text>
+            <Text style={{ fontSize: font.title, fontWeight: '700', color: billing.data.telemedicine_eligible ? colors.success : colors.danger }}>
+              {billing.data.telemedicine_eligible ? 'Liberada' : 'Bloqueada'}
+            </Text>
+            <Body>{billing.data.telemedicine_eligible
+              ? 'Você está elegível para telemedicina, sem carência.'
+              : 'Confirme ou regularize sua contribuição para liberar a telemedicina.'}</Body>
           </Card>
 
           <Card>
