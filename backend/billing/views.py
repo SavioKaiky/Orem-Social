@@ -186,6 +186,28 @@ class DevSimulatePaymentView(APIView):
         payment.refresh_from_db()
         return Response(PaymentSerializer(payment).data)
 
+class TelemedicineOptionsView(APIView):
+    """Composição familiar e preço por consulta, calculados no servidor."""
+
+    permission_classes = [IsBeneficiary]
+
+    def get(self, request):
+        beneficiary = request.user.beneficiary_profile
+        dependents = list(beneficiary.dependents.order_by("full_name", "pk"))
+        family_size = 1 + len(dependents)
+        eligible = get_subscription(beneficiary).telemedicine_eligible(timezone.now())
+        return Response({
+            "eligible": eligible,
+            "family_size": family_size,
+            "fee_exempt": family_size >= 4,
+            "consultation_fee": "0.00" if family_size >= 4 else "20.00",
+            "patients": [
+                {"kind": "holder", "id": beneficiary.pk, "full_name": beneficiary.user.full_name},
+                *[{"kind": "dependent", "id": dep.pk, "full_name": dep.full_name} for dep in dependents],
+            ],
+        }, headers={"Cache-Control": "no-store"})
+
+
 class TelemedicineAccessView(APIView):
     """Entrega o ambiente simulado apenas a beneficiários elegíveis em desenvolvimento."""
 

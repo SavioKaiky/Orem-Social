@@ -15,7 +15,7 @@ from billing.models import (
     UnidentifiedPayment,
 )
 from billing.services import create_contribution_charge
-from members.models import BeneficiaryStatus
+from members.models import BeneficiaryStatus, Dependent, Relationship
 
 WEBHOOK = "/api/billing/webhook/pix/"
 
@@ -295,3 +295,43 @@ def test_telemedicine_access_after_payment(api_client, make_beneficiary, setting
         assert response.data["mode"] == "simulated"
         assert "Ambiente simulado" in response.data["html"]
         assert response["Cache-Control"] == "no-store"
+
+
+TELEMEDICINE_OPTIONS = "/api/billing/telemedicine/options/"
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 4])
+def test_telemedicine_family_options(api_client, make_beneficiary, count):
+    beneficiary = make_beneficiary()
+    other = make_beneficiary()
+    for i in range(count):
+        Dependent.objects.create(beneficiary=beneficiary, full_name=f"Dependente {i}",
+                                 birth_date="2010-01-01", relationship=Relationship.CHILD)
+    Dependent.objects.create(beneficiary=other, full_name="Outra família",
+                             birth_date="2010-01-01", relationship=Relationship.CHILD)
+    api_client.force_authenticate(beneficiary.user)
+    response = api_client.get(TELEMEDICINE_OPTIONS)
+    assert response.status_code == 200
+    assert response.data["eligible"] is False
+    assert response.data["family_size"] == count + 1
+    assert response.data["fee_exempt"] is (count >= 3)
+    assert response.data["consultation_fee"] == ("0.00" if count >= 3 else "20.00")
+    assert len(response.data["patients"]) == count + 1
+    assert response.data["patients"][0]["kind"] == "holder"
+    assert response.data["patients"][0]["id"] == beneficiary.pk
+    assert all(p["full_name"] != "Outra família" for p in response.data["patients"])
+
+
+@pytest.mark.parametrize("role", [Role.WORKER, Role.BISHOP, Role.ADMIN, Role.PROVIDER])
+def test_telemedicine_options_only_beneficiary(api_client, make_user, role):
+    api_client.force_authenticate(make_user(role))
+    assert api_client.get(TELEMEDICINE_OPTIONS).status_code == 403
+
+
+def test_telemedicine_options_eligible_after_payment(api_client, make_beneficiary, settings):
+    settings.PIX_WEBHOOK_SECRET = "segredo"
+    beneficiary = make_beneficiary()
+    payment = create_contribution_charge(beneficiary)
+    assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
+    api_client.force_authenticate(beneficiary.user)
+    assert api_client.get(TELEMEDICINE_OPTIONS).data["eligible"] is True
