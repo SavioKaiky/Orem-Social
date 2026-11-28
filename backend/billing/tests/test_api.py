@@ -335,3 +335,70 @@ def test_telemedicine_options_eligible_after_payment(api_client, make_beneficiar
     assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
     api_client.force_authenticate(beneficiary.user)
     assert api_client.get(TELEMEDICINE_OPTIONS).data["eligible"] is True
+
+
+TELEMEDICINE_CHARGES = "/api/billing/telemedicine/charges/"
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 4])
+def test_consultation_charge_family(api_client, make_beneficiary, count):
+    beneficiary = make_beneficiary()
+    Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    for i in range(count):
+        Dependent.objects.create(beneficiary=beneficiary, full_name=f"Paciente {i}",
+                                 birth_date="2010-01-01", relationship=Relationship.CHILD)
+    api_client.force_authenticate(beneficiary.user)
+    payload = {"patient_kind": "holder", "patient_id": beneficiary.pk}
+    response = api_client.post(TELEMEDICINE_CHARGES, payload, format="json")
+    assert response.status_code == 200
+    assert response.data["fee_exempt"] is (count >= 3)
+    if count >= 3:
+        assert response.data["payment"] is None
+        assert not Payment.objects.filter(purpose=PaymentPurpose.CONSULTATION).exists()
+    else:
+        payment = Payment.objects.get(purpose=PaymentPurpose.CONSULTATION)
+        assert payment.amount == Decimal("20.00")
+        assert payment.consultation_dependent_id is None
+        again = api_client.post(TELEMEDICINE_CHARGES, payload, format="json")
+        assert again.data["payment"]["id"] == payment.pk
+
+
+def test_consultation_charge_dependent_and_confirmation(api_client, make_beneficiary, settings):
+    settings.PIX_WEBHOOK_SECRET = "segredo"
+    beneficiary = make_beneficiary()
+    subscription = Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    before = subscription.covered_until
+    dep = Dependent.objects.create(beneficiary=beneficiary, full_name="Paciente",
+                                   birth_date="2010-01-01", relationship=Relationship.CHILD)
+    api_client.force_authenticate(beneficiary.user)
+    response = api_client.post(TELEMEDICINE_CHARGES, {"patient_kind": "dependent", "patient_id": dep.pk}, format="json")
+    assert response.status_code == 200
+    payment = Payment.objects.get(pk=response.data["payment"]["id"])
+    assert payment.consultation_dependent_id == dep.pk
+    assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
+    payment.refresh_from_db()
+    subscription.refresh_from_db()
+    assert payment.status == PaymentStatus.PAID
+    assert subscription.covered_until == before
+
+
+def test_consultation_charge_rejects_foreign_patient(api_client, make_beneficiary):
+    beneficiary = make_beneficiary()
+    Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    dep = Dependent.objects.create(beneficiary=make_beneficiary(), full_name="Outro paciente",
+                                   birth_date="2010-01-01", relationship=Relationship.CHILD)
+    api_client.force_authenticate(beneficiary.user)
+    assert api_client.post(TELEMEDICINE_CHARGES, {"patient_kind": "dependent", "patient_id": dep.pk}, format="json").status_code == 400
+    assert not Payment.objects.filter(purpose=PaymentPurpose.CONSULTATION).exists()
+
+
+def test_consultation_charge_requires_current_subscription(api_client, make_beneficiary):
+    beneficiary = make_beneficiary()
+    api_client.force_authenticate(beneficiary.user)
+    assert api_client.post(TELEMEDICINE_CHARGES, {"patient_kind": "holder", "patient_id": beneficiary.pk}, format="json").status_code == 400
+
+
+@pytest.mark.parametrize("role", [Role.WORKER, Role.BISHOP, Role.ADMIN, Role.PROVIDER])
+def test_consultation_charge_only_beneficiary(api_client, make_user, role):
+    api_client.force_authenticate(make_user(role))
+    assert api_client.post(TELEMEDICINE_CHARGES, {}, format="json").status_code == 403

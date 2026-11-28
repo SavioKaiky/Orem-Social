@@ -220,3 +220,38 @@ def run_status_sync(now=None):
         status=PaymentStatus.EXPIRED
     )
     return {"deactivated": deactivated, "reminders": reminders, "expired_charges": expired}
+
+@transaction.atomic
+def create_consultation_charge(beneficiary, *, patient_kind, patient_id, now=None):
+    from decimal import Decimal
+    now = now or timezone.now()
+    subscription = Subscription.objects.select_for_update().get(pk=get_subscription(beneficiary).pk)
+    if not subscription.telemedicine_eligible(now):
+        raise BillingError("Regularize sua contribuição para acessar a telemedicina.")
+    dependent = None
+    if patient_kind == "holder" and patient_id == beneficiary.pk:
+        pass
+    elif patient_kind == "dependent":
+        dependent = beneficiary.dependents.filter(pk=patient_id).first()
+        if dependent is None:
+            raise BillingError("Paciente não pertence ao grupo familiar.")
+    else:
+        raise BillingError("Paciente inválido.")
+    count = beneficiary.dependents.count()
+    if count >= 3:
+        return None
+    pending = Payment.objects.filter(
+        beneficiary=beneficiary, purpose=PaymentPurpose.CONSULTATION,
+        consultation_dependent=dependent, status=PaymentStatus.PENDING,
+        expires_at__gt=now,
+    ).first()
+    if pending:
+        return pending
+    amount = Decimal("20.00")
+    expires_at = now + timedelta(hours=CHARGE_EXPIRATION_HOURS)
+    charge = get_provider().create_charge(txid=uuid.uuid4().hex, amount=amount,
+        description="Consulta de telemedicina Orem Social", expires_at=expires_at)
+    return Payment.objects.create(beneficiary=beneficiary, purpose=PaymentPurpose.CONSULTATION,
+        consultation_dependent=dependent, method=PaymentMethod.PIX_MANUAL, amount=amount,
+        dependents_count=count, txid=charge.txid, pix_copy_paste=charge.copy_paste,
+        expires_at=expires_at)

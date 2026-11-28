@@ -118,6 +118,10 @@ class Payment(TimeStampedModel):
     """Cobrança PIX. Genérica: serve à contribuição, às doações do Celeiro e às consultas."""
 
     beneficiary = models.ForeignKey(BeneficiaryProfile, on_delete=models.PROTECT, related_name="payments")
+    consultation_dependent = models.ForeignKey(
+        "members.Dependent", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="consultation_payments",
+    )
     purpose = models.CharField(max_length=20, choices=PaymentPurpose.choices)
     method = models.CharField(max_length=20, choices=PaymentMethod.choices, default=PaymentMethod.PIX_MANUAL)
     amount = models.DecimalField("Valor", max_digits=10, decimal_places=2)

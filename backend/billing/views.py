@@ -25,6 +25,7 @@ from .services import (
     can_renew,
     confirm_payment,
     create_contribution_charge,
+    create_consultation_charge,
     get_subscription,
     monthly_amount,
 )
@@ -206,6 +207,24 @@ class TelemedicineOptionsView(APIView):
                 *[{"kind": "dependent", "id": dep.pk, "full_name": dep.full_name} for dep in dependents],
             ],
         }, headers={"Cache-Control": "no-store"})
+
+
+class TelemedicineChargeView(APIView):
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        kind = request.data.get("patient_kind")
+        patient_id = request.data.get("patient_id")
+        if kind not in ("holder", "dependent") or type(patient_id) is not int or not 0 < patient_id <= 9223372036854775807:
+            return Response({"detail": "Selecione um paciente válido."}, status=400)
+        try:
+            payment = create_consultation_charge(request.user.beneficiary_profile,
+                patient_kind=kind, patient_id=patient_id)
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({"fee_exempt": payment is None, "patient_kind": kind,
+            "patient_id": patient_id, "payment": PaymentSerializer(payment).data if payment else None},
+            headers={"Cache-Control": "no-store"})
 
 
 class TelemedicineAccessView(APIView):
