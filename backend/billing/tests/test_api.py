@@ -454,3 +454,49 @@ def test_consultation_authorization(api_client, make_beneficiary, settings, scen
     if scenario == "replay":
         assert api_client.post(TELEMEDICINE_ACCESS, {"token": token}, format="json").status_code == 403
         assert api_client.post(TELEMEDICINE_AUTH, payload, format="json").status_code == 400
+
+
+@pytest.mark.parametrize('scenario', ['pending', 'paid', 'expired_authorization', 'consumed', 'expired_charge', 'different_patient', 'now_exempt', 'overdue'])
+def test_consultation_payment_recovery(api_client, make_beneficiary, settings, scenario):
+    settings.DEBUG = True
+    settings.PIX_WEBHOOK_SECRET = 'segredo'
+    beneficiary = make_beneficiary()
+    subscription = Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    api_client.force_authenticate(beneficiary.user)
+    payload = {'patient_kind': 'holder', 'patient_id': beneficiary.pk}
+    first = api_client.post(TELEMEDICINE_CHARGES, payload, format='json')
+    assert first.status_code == 200
+    payment = Payment.objects.get(pk=first.data['payment']['id'])
+    if scenario not in ('pending', 'expired_charge'):
+        assert api_client.post(f'{WEBHOOK}?hmac=segredo', _webhook_body(payment), format='json').status_code == 200
+    if scenario in ('expired_authorization', 'consumed'):
+        auth = api_client.post(TELEMEDICINE_AUTH, {**payload, 'payment_id': payment.pk}, format='json')
+        assert auth.status_code == 200
+        if scenario == 'consumed':
+            assert api_client.post(TELEMEDICINE_ACCESS, {'token': auth.data['token']}, format='json').status_code == 200
+        else:
+            ConsultationAuthorization.objects.filter(payment=payment).update(expires_at=timezone.now()-timedelta(seconds=1))
+    if scenario == 'expired_charge':
+        Payment.objects.filter(pk=payment.pk).update(expires_at=timezone.now()-timedelta(seconds=1))
+    if scenario == 'different_patient':
+        dep = Dependent.objects.create(beneficiary=beneficiary, full_name='Outro paciente', birth_date='2010-01-01', relationship=Relationship.CHILD)
+        payload = {'patient_kind': 'dependent', 'patient_id': dep.pk}
+    if scenario == 'now_exempt':
+        for i in range(3):
+            Dependent.objects.create(beneficiary=beneficiary, full_name=f'Paciente {i}', birth_date='2010-01-01', relationship=Relationship.CHILD)
+    if scenario == 'overdue':
+        subscription.covered_until = timezone.now()-timedelta(days=30)
+        subscription.save()
+    recovered = api_client.post(TELEMEDICINE_CHARGES, payload, format='json')
+    if scenario == 'overdue':
+        assert recovered.status_code == 400
+        return
+    assert recovered.status_code == 200
+    same = scenario in ('pending', 'paid', 'expired_authorization', 'now_exempt')
+    assert (recovered.data['payment']['id'] == payment.pk) is same
+    assert Payment.objects.filter(purpose=PaymentPurpose.CONSULTATION).count() == (1 if same else 2)
+    if scenario == 'expired_authorization':
+        renewed = api_client.post(TELEMEDICINE_AUTH, {**payload, 'payment_id': payment.pk}, format='json')
+        assert renewed.status_code == 200
+        assert renewed.data['token'] != auth.data['token']
+        assert api_client.post(TELEMEDICINE_ACCESS, {'token': renewed.data['token']}, format='json').status_code == 200

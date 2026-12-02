@@ -238,6 +238,17 @@ def create_consultation_charge(beneficiary, *, patient_kind, patient_id, now=Non
             raise BillingError("Paciente não pertence ao grupo familiar.")
     else:
         raise BillingError("Paciente inválido.")
+    # Recover a confirmed consultation before issuing another charge, even
+    # if the family has since become exempt.
+    paid = Payment.objects.filter(
+        beneficiary=beneficiary, purpose=PaymentPurpose.CONSULTATION,
+        consultation_dependent=dependent, status=PaymentStatus.PAID,
+        amount=20, paid_amount=20, paid_at__isnull=False,
+    ).exclude(pk__in=ConsultationAuthorization.objects.filter(
+        consumed_at__isnull=False, payment_id__isnull=False,
+    ).values('payment_id')).order_by('paid_at', 'pk').first()
+    if paid is not None:
+        return paid
     count = beneficiary.dependents.count()
     if count >= 3:
         return None

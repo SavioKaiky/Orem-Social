@@ -78,7 +78,6 @@ export default function TelemedicineScreen() {
     const p = patient;
     void run(async valid => {
       if (current?.status === 'paid') { await authorize(p, current.id, valid); return; }
-      if (options.data?.fee_exempt && !current) { await authorize(p, null, valid); return; }
       const charge = await api<Charge>('/billing/telemedicine/charges/', { method: 'POST', body: { patient_kind: p.kind, patient_id: p.id } });
       if (!valid()) return;
       if (charge.patient_kind !== p.kind || charge.patient_id !== p.id) throw new Error('Paciente divergente na cobrança.');
@@ -115,7 +114,7 @@ export default function TelemedicineScreen() {
           <Button title="Verificar pagamento" variant="outline" disabled={busy} onPress={() => { void status.refetch(); }} />
           {simulator ? <Button title="Simular pagamento (apenas em testes)" variant="outline" loading={busy} onPress={() => { void run(async valid => { const paid = await api<Payment>('/billing/dev/simulate-payment/', { method: 'POST', body: { txid: current.txid } }); if (valid()) setPayment(paid); }); }} /> : null}
         </>}
-      </Card> : <Button title={options.data?.fee_exempt ? 'Acessar telemedicina' : 'Continuar para pagamento'} disabled={!patient || options.isFetching || !!payment} loading={busy} onPress={proceed} />}
+      </Card> : <Button title={options.data?.fee_exempt ? 'Acessar telemedicina' : 'Continuar / recuperar pagamento'} disabled={!patient || options.isFetching || !!payment} loading={busy} onPress={proceed} />}
     </>}
     {error ? <Banner kind="error">{error}</Banner> : null}
     <Modal visible={html !== null} animationType="slide" onRequestClose={() => setHtml(null)}>
