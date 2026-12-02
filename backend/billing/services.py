@@ -102,6 +102,12 @@ def confirm_payment(*, txid, end_to_end_id, amount, paid_at):
     Confirma um PIX recebido. É idempotente: o banco pode repetir o webhook sem efeito duplicado.
     Devolve o pagamento, ou None se o PIX não casou com nenhuma cobrança.
     """
+    # Serialize consultation confirmations with charge recovery and authorization.
+    # Always acquire the subscription before the payment for consultation flows.
+    candidate = Payment.objects.filter(txid=txid).values("beneficiary_id", "purpose").first() if txid else None
+    if candidate and candidate["purpose"] == PaymentPurpose.CONSULTATION:
+        beneficiary = BeneficiaryProfile.objects.get(pk=candidate["beneficiary_id"])
+        Subscription.objects.select_for_update().get(pk=get_subscription(beneficiary).pk)
     payment = Payment.objects.select_for_update().filter(txid=txid).first() if txid else None
     if payment is None:
         _record_unidentified(txid, end_to_end_id, amount, "Cobrança não encontrada para o txid informado.")

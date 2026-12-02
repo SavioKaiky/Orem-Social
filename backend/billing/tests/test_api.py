@@ -500,3 +500,82 @@ def test_consultation_payment_recovery(api_client, make_beneficiary, settings, s
         assert renewed.status_code == 200
         assert renewed.data['token'] != auth.data['token']
         assert api_client.post(TELEMEDICINE_ACCESS, {'token': renewed.data['token']}, format='json').status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("scenario", ["charge", "consume", "confirm"])
+def test_consultation_concurrent_requests(make_beneficiary, scenario):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from django.db import connections
+    from billing.services import (BillingError, authorize_consultation,
+                                  confirm_payment, consume_consultation_authorization,
+                                  create_consultation_charge)
+
+    beneficiary = make_beneficiary()
+    Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    payload = {"patient_kind": "holder", "patient_id": beneficiary.pk}
+    payment = None
+    authorization = None
+    if scenario != "charge":
+        payment = create_consultation_charge(beneficiary, **payload)
+    def confirm():
+        return confirm_payment(txid=payment.txid, end_to_end_id="E-concurrent-consultation",
+                               amount=payment.amount, paid_at=timezone.now())
+    if scenario == "consume":
+        confirm()
+        authorization = authorize_consultation(beneficiary, **payload, payment_id=payment.pk)
+    barrier = Barrier(2)
+    def run():
+        try:
+            barrier.wait(timeout=10)
+            if scenario == "charge":
+                return create_consultation_charge(beneficiary, **payload).pk
+            if scenario == "confirm":
+                return confirm().pk
+            try:
+                return consume_consultation_authorization(beneficiary, authorization.token).pk
+            except BillingError:
+                return None
+        finally:
+            connections.close_all()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run) for _ in range(2)]
+        results = [future.result(timeout=30) for future in futures]
+    if scenario == "consume":
+        assert results.count(authorization.pk) == 1
+        assert results.count(None) == 1
+    else:
+        assert results[0] == results[1]
+    assert Payment.objects.filter(beneficiary=beneficiary, purpose=PaymentPurpose.CONSULTATION).count() == 1
+    if scenario == "confirm":
+        payment.refresh_from_db()
+        assert payment.status == PaymentStatus.PAID
+
+
+@pytest.mark.parametrize("scenario", ["amount", "other_patient", "foreign_token"])
+def test_consultation_security_boundaries(api_client, make_beneficiary, settings, scenario):
+    settings.DEBUG = True
+    settings.PIX_WEBHOOK_SECRET = "segredo"
+    beneficiary = make_beneficiary()
+    Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    api_client.force_authenticate(beneficiary.user)
+    payload = {"patient_kind": "holder", "patient_id": beneficiary.pk}
+    charge = api_client.post(TELEMEDICINE_CHARGES, {**payload, "amount": "0.01"}, format="json")
+    assert charge.status_code == 200
+    payment = Payment.objects.get(pk=charge.data["payment"]["id"])
+    assert payment.amount == Decimal("20.00")
+    if scenario == "amount":
+        return
+    assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
+    if scenario == "other_patient":
+        dependent = Dependent.objects.create(beneficiary=beneficiary, full_name="Outro paciente", birth_date="2010-01-01", relationship=Relationship.CHILD)
+        assert api_client.post(TELEMEDICINE_AUTH, {"patient_kind": "dependent", "patient_id": dependent.pk, "payment_id": payment.pk}, format="json").status_code == 400
+    else:
+        auth = api_client.post(TELEMEDICINE_AUTH, {**payload, "payment_id": payment.pk}, format="json")
+        assert auth.status_code == 200
+        other = make_beneficiary()
+        Subscription.objects.create(beneficiary=other, covered_until=timezone.now())
+        api_client.force_authenticate(other.user)
+        assert api_client.post(TELEMEDICINE_ACCESS, {"token": auth.data["token"]}, format="json").status_code == 403
+        assert ConsultationAuthorization.objects.get(token=auth.data["token"]).consumed_at is None
