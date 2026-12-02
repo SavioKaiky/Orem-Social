@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as utc_timezone
+from datetime import datetime, timedelta, timezone as utc_timezone
 from decimal import Decimal
 
 import pytest
@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Role
 from billing.models import (
+    ConsultationAuthorization,
     Notification,
     NotificationKind,
     Payment,
@@ -289,7 +290,11 @@ def test_telemedicine_access_after_payment(api_client, make_beneficiary, setting
     payment = create_contribution_charge(beneficiary)
     assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
     api_client.force_authenticate(beneficiary.user)
-    response = api_client.post(TELEMEDICINE_ACCESS)
+    for i in range(3):
+        Dependent.objects.create(beneficiary=beneficiary, full_name=f"Paciente {i}", birth_date="2010-01-01", relationship=Relationship.CHILD)
+    authorization = api_client.post(TELEMEDICINE_AUTH, {"patient_kind": "holder", "patient_id": beneficiary.pk}, format="json")
+    assert authorization.status_code == 200
+    response = api_client.post(TELEMEDICINE_ACCESS, {"token": authorization.data["token"]}, format="json")
     assert response.status_code == expected
     if debug:
         assert response.data["mode"] == "simulated"
@@ -402,3 +407,50 @@ def test_consultation_charge_requires_current_subscription(api_client, make_bene
 def test_consultation_charge_only_beneficiary(api_client, make_user, role):
     api_client.force_authenticate(make_user(role))
     assert api_client.post(TELEMEDICINE_CHARGES, {}, format="json").status_code == 403
+
+
+TELEMEDICINE_AUTH = "/api/billing/telemedicine/authorizations/"
+
+
+@pytest.mark.parametrize("scenario", ["unpaid", "paid", "foreign", "expired", "replay", "no_token", "overdue", "exempt"])
+def test_consultation_authorization(api_client, make_beneficiary, settings, scenario):
+    settings.DEBUG = True
+    settings.PIX_WEBHOOK_SECRET = "segredo"
+    beneficiary = make_beneficiary()
+    subscription = Subscription.objects.create(beneficiary=beneficiary, covered_until=timezone.now())
+    api_client.force_authenticate(beneficiary.user)
+    payload = {"patient_kind": "holder", "patient_id": beneficiary.pk}
+    if scenario == "no_token":
+        assert api_client.post(TELEMEDICINE_ACCESS).status_code == 403
+        return
+    if scenario == "exempt":
+        for i in range(3):
+            Dependent.objects.create(beneficiary=beneficiary, full_name=f"Paciente {i}", birth_date="2010-01-01", relationship=Relationship.CHILD)
+    else:
+        charge = api_client.post(TELEMEDICINE_CHARGES, payload, format="json")
+        assert charge.status_code == 200
+        payment = Payment.objects.get(pk=charge.data["payment"]["id"])
+        payload["payment_id"] = payment.pk
+        if scenario != "unpaid":
+            assert api_client.post(f"{WEBHOOK}?hmac=segredo", _webhook_body(payment), format="json").status_code == 200
+    if scenario == "foreign":
+        other = make_beneficiary()
+        Subscription.objects.create(beneficiary=other, covered_until=timezone.now())
+        api_client.force_authenticate(other.user)
+        payload["patient_id"] = other.pk
+    response = api_client.post(TELEMEDICINE_AUTH, payload, format="json")
+    if scenario in ("unpaid", "foreign"):
+        assert response.status_code == 400
+        return
+    assert response.status_code == 200
+    token = response.data["token"]
+    if scenario == "expired":
+        ConsultationAuthorization.objects.filter(token=token).update(expires_at=timezone.now()-timedelta(seconds=1))
+    if scenario == "overdue":
+        subscription.covered_until = timezone.now()-timedelta(days=30)
+        subscription.save()
+    access = api_client.post(TELEMEDICINE_ACCESS, {"token": token}, format="json")
+    assert access.status_code == (403 if scenario in ("expired", "overdue") else 200)
+    if scenario == "replay":
+        assert api_client.post(TELEMEDICINE_ACCESS, {"token": token}, format="json").status_code == 403
+        assert api_client.post(TELEMEDICINE_AUTH, payload, format="json").status_code == 400

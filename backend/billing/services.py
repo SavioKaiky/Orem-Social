@@ -8,6 +8,7 @@ from django.utils import timezone
 from members.models import BeneficiaryProfile, BeneficiaryStatus
 
 from .models import (
+    ConsultationAuthorization,
     Notification,
     NotificationKind,
     Payment,
@@ -255,3 +256,60 @@ def create_consultation_charge(beneficiary, *, patient_kind, patient_id, now=Non
         consultation_dependent=dependent, method=PaymentMethod.PIX_MANUAL, amount=amount,
         dependents_count=count, txid=charge.txid, pix_copy_paste=charge.copy_paste,
         expires_at=expires_at)
+
+
+@transaction.atomic
+def authorize_consultation(beneficiary, *, patient_kind, patient_id, payment_id=None):
+    now = timezone.now()
+    subscription = Subscription.objects.select_for_update().get(pk=get_subscription(beneficiary).pk)
+    if not subscription.telemedicine_eligible(now):
+        raise BillingError("Regularize sua contribuição para acessar a telemedicina.")
+    dependent = None
+    if patient_kind == "dependent":
+        dependent = beneficiary.dependents.filter(pk=patient_id).first()
+        if dependent is None:
+            raise BillingError("Paciente não pertence ao grupo familiar.")
+    elif patient_kind != "holder" or patient_id != beneficiary.pk:
+        raise BillingError("Paciente inválido.")
+    payment = None
+    if payment_id is not None or beneficiary.dependents.count() < 3:
+        payment = Payment.objects.select_for_update().filter(
+            pk=payment_id, beneficiary=beneficiary, consultation_dependent=dependent,
+            purpose=PaymentPurpose.CONSULTATION, status=PaymentStatus.PAID,
+            amount=20, paid_amount=20, paid_at__isnull=False,
+        ).first()
+        if payment is None:
+            raise BillingError("Confirme o pagamento da consulta deste paciente.")
+        existing = ConsultationAuthorization.objects.filter(payment=payment).first()
+        if existing:
+            if existing.consumed_at is not None:
+                raise BillingError("Pagamento já utilizado.")
+            if existing.expires_at <= now:
+                existing.token = uuid.uuid4()
+                existing.expires_at = now + timedelta(minutes=10)
+                existing.save(update_fields=["token", "expires_at"])
+            return existing
+    return ConsultationAuthorization.objects.create(
+        beneficiary=beneficiary, dependent=dependent, payment=payment,
+        expires_at=now + timedelta(minutes=10),
+    )
+
+
+@transaction.atomic
+def consume_consultation_authorization(beneficiary, token):
+    now = timezone.now()
+    subscription = Subscription.objects.select_for_update().get(pk=get_subscription(beneficiary).pk)
+    if not subscription.telemedicine_eligible(now):
+        raise BillingError("Regularize sua contribuição para acessar a telemedicina.")
+    authorization = ConsultationAuthorization.objects.select_for_update().filter(
+        beneficiary=beneficiary, token=token, consumed_at__isnull=True, expires_at__gt=now,
+    ).first()
+    if authorization is None:
+        raise BillingError("Autorização inválida, expirada ou já utilizada.")
+    if authorization.dependent_id and not beneficiary.dependents.filter(pk=authorization.dependent_id).exists():
+        raise BillingError("Paciente não pertence ao grupo familiar.")
+    if authorization.payment_id is None and beneficiary.dependents.count() < 3:
+        raise BillingError("O grupo familiar não possui mais isenção.")
+    authorization.consumed_at = now
+    authorization.save(update_fields=["consumed_at"])
+    return authorization

@@ -1,5 +1,5 @@
 from datetime import datetime, time, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db.models import Sum
@@ -22,6 +22,8 @@ from .rules import CARENCE_DAYS
 from .serializers import NotificationSerializer, PaymentSerializer
 from .services import (
     BillingError,
+    authorize_consultation,
+    consume_consultation_authorization,
     can_renew,
     confirm_payment,
     create_contribution_charge,
@@ -227,6 +229,25 @@ class TelemedicineChargeView(APIView):
             headers={"Cache-Control": "no-store"})
 
 
+class TelemedicineAuthorizationView(APIView):
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        kind = request.data.get("patient_kind")
+        patient_id = request.data.get("patient_id")
+        payment_id = request.data.get("payment_id")
+        valid_id = lambda value: type(value) is int and 0 < value <= 9223372036854775807
+        if kind not in ("holder", "dependent") or not valid_id(patient_id) or (payment_id is not None and not valid_id(payment_id)):
+            return Response({"detail": "Paciente ou pagamento inválido."}, status=400)
+        try:
+            authorization = authorize_consultation(request.user.beneficiary_profile,
+                patient_kind=kind, patient_id=patient_id, payment_id=payment_id)
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({"token": str(authorization.token), "expires_at": authorization.expires_at.isoformat()},
+                        headers={"Cache-Control": "no-store"})
+
+
 class TelemedicineAccessView(APIView):
     """Entrega o ambiente simulado apenas a beneficiários elegíveis em desenvolvimento."""
 
@@ -238,6 +259,11 @@ class TelemedicineAccessView(APIView):
             return Response({"detail": "Regularize sua contribuição para acessar a telemedicina."}, status=403)
         if not settings.DEBUG:
             return Response({"detail": "Prestador de telemedicina ainda não configurado."}, status=503)
+        try:
+            token = UUID(str(request.data.get("token")))
+            consume_consultation_authorization(request.user.beneficiary_profile, token)
+        except (ValueError, BillingError) as exc:
+            return Response({"detail": str(exc) if isinstance(exc, BillingError) else "Informe uma autorização válida."}, status=403)
         return Response({"mode": "simulated", "html": TELEMEDICINE_DEMO_HTML}, headers={"Cache-Control": "no-store"})
 
 

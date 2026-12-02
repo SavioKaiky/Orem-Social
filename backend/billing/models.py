@@ -1,3 +1,4 @@
+import uuid
 from calendar import monthrange
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -185,3 +186,12 @@ class Notification(models.Model):
         verbose_name = "notificação"
         verbose_name_plural = "notificações"
         ordering = ["-created_at"]
+
+class ConsultationAuthorization(models.Model):
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    beneficiary = models.ForeignKey(BeneficiaryProfile, on_delete=models.PROTECT)
+    dependent = models.ForeignKey("members.Dependent", null=True, blank=True, on_delete=models.PROTECT)
+    payment = models.OneToOneField(Payment, null=True, blank=True, on_delete=models.PROTECT)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)

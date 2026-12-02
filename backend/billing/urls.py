@@ -4,6 +4,7 @@ from rest_framework.routers import SimpleRouter
 from .views import (
     BillingSummaryView,
     TelemedicineAccessView,
+    TelemedicineAuthorizationView,
     TelemedicineOptionsView,
     TelemedicineChargeView,
     ChargeCreateView,
@@ -24,6 +25,7 @@ urlpatterns = [
     path("billing/payment-methods/", PaymentMethodsView.as_view(), name="payment-methods"),
     path("billing/telemedicine/charges/", TelemedicineChargeView.as_view(), name="telemedicine-charge"),
     path("billing/telemedicine/options/", TelemedicineOptionsView.as_view(), name="telemedicine-options"),
+    path("billing/telemedicine/authorizations/", TelemedicineAuthorizationView.as_view(), name="telemedicine-authorization"),
     path("billing/telemedicine/access/", TelemedicineAccessView.as_view(), name="telemedicine-access"),
     path("billing/me/", BillingSummaryView.as_view(), name="billing-me"),
     path("billing/charges/", ChargeCreateView.as_view(), name="charge-create"),
