@@ -97,12 +97,12 @@ export default function HomeScreen() {
             ) : billing.data.status === 'inactive' ? (
               <>
                 <Text style={{ fontSize: font.title, fontWeight: '700', color: colors.danger }}>Inativo</Text>
-                <Body>Seu prazo venceu. Contribua para reativar. A contagem da carência recomeça.</Body>
+                <Body>Seu prazo venceu. Contribua para reativar. A carência geral recomeça.</Body>
               </>
             ) : (
               <>
                 <Text style={{ fontSize: font.title, fontWeight: '700', color: colors.accent }}>Aguardando pagamento</Text>
-                <Body>Faça sua primeira contribuição para ativar seu cadastro. A telemedicina não exige carência.</Body>
+                <Body>Faça sua primeira contribuição para ativar seu cadastro.</Body>
               </>
             )}
           </Card>

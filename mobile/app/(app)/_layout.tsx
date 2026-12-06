@@ -43,6 +43,14 @@ export default function AppLayout() {
         }}
       />
       <Tabs.Screen
+        name="telemedicine"
+        options={{
+          title: 'Telemedicina',
+          href: user.role === 'beneficiary' ? '/(app)/telemedicine' : null,
+          tabBarIcon: ({ color, size }) => <Ionicons name="heart-outline" size={size} color={color as string} />,
+        }}
+      />
+      <Tabs.Screen
         name="profile"
         options={{
           title: 'Perfil',

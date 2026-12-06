@@ -15,6 +15,7 @@ export type BillingSummary = {
   covered_until: string | null;
   grace_deadline: string | null;
   is_current: boolean;
+  telemedicine_eligible: boolean;
   carence_met: boolean;
   carence_days: number;
   carence_months: number;

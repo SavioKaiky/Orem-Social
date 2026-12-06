@@ -1,5 +1,5 @@
 from datetime import datetime, time, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db.models import Sum
@@ -22,9 +22,12 @@ from .rules import CARENCE_DAYS
 from .serializers import NotificationSerializer, PaymentSerializer
 from .services import (
     BillingError,
+    authorize_consultation,
+    consume_consultation_authorization,
     can_renew,
     confirm_payment,
     create_contribution_charge,
+    create_consultation_charge,
     get_subscription,
     monthly_amount,
 )
@@ -78,6 +81,7 @@ class BillingSummaryView(APIView):
                 "covered_until": subscription.covered_until,
                 "grace_deadline": subscription.grace_deadline,
                 "is_current": subscription.is_current(now),
+                "telemedicine_eligible": subscription.telemedicine_eligible(now),
                 "carence_met": subscription.carence_met(now),
                 "carence_days": CARENCE_DAYS,
                 "carence_months": CARENCE_MONTHS,
@@ -184,3 +188,92 @@ class DevSimulatePaymentView(APIView):
         )
         payment.refresh_from_db()
         return Response(PaymentSerializer(payment).data)
+
+class TelemedicineOptionsView(APIView):
+    """Composição familiar e preço por consulta, calculados no servidor."""
+
+    permission_classes = [IsBeneficiary]
+
+    def get(self, request):
+        beneficiary = request.user.beneficiary_profile
+        dependents = list(beneficiary.dependents.order_by("full_name", "pk"))
+        family_size = 1 + len(dependents)
+        eligible = get_subscription(beneficiary).telemedicine_eligible(timezone.now())
+        return Response({
+            "eligible": eligible,
+            "family_size": family_size,
+            "fee_exempt": family_size >= 4,
+            "consultation_fee": "0.00" if family_size >= 4 else "20.00",
+            "patients": [
+                {"kind": "holder", "id": beneficiary.pk, "full_name": beneficiary.user.full_name},
+                *[{"kind": "dependent", "id": dep.pk, "full_name": dep.full_name} for dep in dependents],
+            ],
+        }, headers={"Cache-Control": "no-store"})
+
+
+class TelemedicineChargeView(APIView):
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        kind = request.data.get("patient_kind")
+        patient_id = request.data.get("patient_id")
+        if kind not in ("holder", "dependent") or type(patient_id) is not int or not 0 < patient_id <= 9223372036854775807:
+            return Response({"detail": "Selecione um paciente válido."}, status=400)
+        try:
+            payment = create_consultation_charge(request.user.beneficiary_profile,
+                patient_kind=kind, patient_id=patient_id)
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({"fee_exempt": payment is None, "patient_kind": kind,
+            "patient_id": patient_id, "payment": PaymentSerializer(payment).data if payment else None},
+            headers={"Cache-Control": "no-store"})
+
+
+class TelemedicineAuthorizationView(APIView):
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        kind = request.data.get("patient_kind")
+        patient_id = request.data.get("patient_id")
+        payment_id = request.data.get("payment_id")
+        valid_id = lambda value: type(value) is int and 0 < value <= 9223372036854775807
+        if kind not in ("holder", "dependent") or not valid_id(patient_id) or (payment_id is not None and not valid_id(payment_id)):
+            return Response({"detail": "Paciente ou pagamento inválido."}, status=400)
+        try:
+            authorization = authorize_consultation(request.user.beneficiary_profile,
+                patient_kind=kind, patient_id=patient_id, payment_id=payment_id)
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({"token": str(authorization.token), "expires_at": authorization.expires_at.isoformat()},
+                        headers={"Cache-Control": "no-store"})
+
+
+class TelemedicineAccessView(APIView):
+    """Entrega o ambiente simulado apenas a beneficiários elegíveis em desenvolvimento."""
+
+    permission_classes = [IsBeneficiary]
+
+    def post(self, request):
+        subscription = get_subscription(request.user.beneficiary_profile)
+        if not subscription.telemedicine_eligible(timezone.now()):
+            return Response({"detail": "Regularize sua contribuição para acessar a telemedicina."}, status=403)
+        if not settings.DEBUG:
+            return Response({"detail": "Prestador de telemedicina ainda não configurado."}, status=503)
+        try:
+            token = UUID(str(request.data.get("token")))
+            consume_consultation_authorization(request.user.beneficiary_profile, token)
+        except (ValueError, BillingError) as exc:
+            return Response({"detail": str(exc) if isinstance(exc, BillingError) else "Informe uma autorização válida."}, status=403)
+        return Response({"mode": "simulated", "html": TELEMEDICINE_DEMO_HTML}, headers={"Cache-Control": "no-store"})
+
+
+TELEMEDICINE_DEMO_HTML = """<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Telemedicina simulada</title>
+<style>body{font:16px system-ui,sans-serif;background:#f5f7fa;color:#243447;padding:24px}main{background:white;padding:24px;border-radius:16px}h1{font-size:24px}strong{color:#875600}</style>
+</head><body><main><strong>Ambiente simulado</strong><h1>Atendimento médico online</h1>
+<p>Acesso autorizado pelo Orem.</p><p>Esta página demonstra a integração com o prestador. Nenhuma consulta será realizada e nenhum dado médico será solicitado.</p>
+<details><summary>Simular início do atendimento</summary><p>Fluxo de acesso concluído com sucesso. Aguarde a integração oficial.</p></details>
+</main></body></html>"""

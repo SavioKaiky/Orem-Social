@@ -1,3 +1,4 @@
+import uuid
 from calendar import monthrange
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -78,6 +79,10 @@ class Subscription(TimeStampedModel):
         now = now or timezone.now()
         return self.covered_until is not None and now <= self.grace_deadline
 
+    def telemedicine_eligible(self, now=None):
+        """Telemedicina sem carência, enquanto a contribuição estiver vigente."""
+        return self.is_current(now)
+
     def carence_met(self, now=None):
         now = now or timezone.now()
         if self.streak_started_at is None or not self.is_current(now):
@@ -114,6 +119,10 @@ class Payment(TimeStampedModel):
     """Cobrança PIX. Genérica: serve à contribuição, às doações do Celeiro e às consultas."""
 
     beneficiary = models.ForeignKey(BeneficiaryProfile, on_delete=models.PROTECT, related_name="payments")
+    consultation_dependent = models.ForeignKey(
+        "members.Dependent", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="consultation_payments",
+    )
     purpose = models.CharField(max_length=20, choices=PaymentPurpose.choices)
     method = models.CharField(max_length=20, choices=PaymentMethod.choices, default=PaymentMethod.PIX_MANUAL)
     amount = models.DecimalField("Valor", max_digits=10, decimal_places=2)
@@ -177,3 +186,12 @@ class Notification(models.Model):
         verbose_name = "notificação"
         verbose_name_plural = "notificações"
         ordering = ["-created_at"]
+
+class ConsultationAuthorization(models.Model):
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    beneficiary = models.ForeignKey(BeneficiaryProfile, on_delete=models.PROTECT)
+    dependent = models.ForeignKey("members.Dependent", null=True, blank=True, on_delete=models.PROTECT)
+    payment = models.OneToOneField(Payment, null=True, blank=True, on_delete=models.PROTECT)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -155,7 +155,7 @@ class BeneficiaryViewSet(
                 else None
             )
             result["retention"] = retention
-        if request.user.role == Role.BISHOP:
+        if request.user.role in (Role.BISHOP, Role.WORKER):
             active_holders = sum(group["by_status"].get(BeneficiaryStatus.ACTIVE, 0) for group in data)
             eligible_holders = queryset.filter(status=BeneficiaryStatus.ACTIVE)
             active_dependents = Dependent.objects.filter(beneficiary__in=eligible_holders, is_active=True).count()
